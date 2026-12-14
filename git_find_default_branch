@@ -37,17 +37,15 @@ function decode_cmdline_args {
 }
 
 function main {
-  # If we send the output directly to `grep -q`, instead of through a variable, grep exits with error
-  # (!!).
-  #
-  local remote_branches
-  remote_branches=$(git branch --remotes)
+  local remote_prefix="refs/remotes/$c_remote"
+  local default_ref
 
-  if ! echo "$remote_branches" | grep -q "^  $c_remote/HEAD "; then
+  if ! default_ref=$(git symbolic-ref --quiet "$remote_prefix/HEAD"); then
     git remote set-head "$c_remote" -a > /dev/null # ignore noise
+    default_ref=$(git symbolic-ref "$remote_prefix/HEAD")
   fi
 
-  git rev-parse --abbrev-ref "$c_remote/HEAD" | perl -ne "print /$c_remote\/(\w+)/"
+  printf '%s' "${default_ref#"$remote_prefix"/}"
 }
 
 decode_cmdline_args "$@"
