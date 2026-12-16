@@ -668,11 +668,8 @@ function disable_unused_modules {
   annotation_set      CONFIG_DRM_ETNAVIV n                     # Vivante GPU (embedded)
   annotation_set      CONFIG_DRM_TEGRA n                       # NVIDIA Tegra (ARM)
   annotation_set      CONFIG_DRM_GMA500 n                      # Intel GMA500/600
-  # VirtIO guest drivers (for when Linux runs as VM guest)
-  annotation_set      CONFIG_VIRTIO_BLK n                      # VirtIO block device
-  annotation_set      CONFIG_VIRTIO_NET n                      # VirtIO network
-  annotation_set      CONFIG_VIRTIO_CONSOLE n                  # VirtIO console
-  annotation_set      CONFIG_SCSI_VIRTIO n                     # VirtIO SCSI
+  # Keep Ubuntu's VirtIO block, SCSI, console and network defaults. Even on bare metal,
+  # libguestfs boots a small guest with the host kernel to access VM disks.
   annotation_set      CONFIG_VIRTIO_BALLOON n                  # VirtIO memory balloon
   annotation_set      CONFIG_VIRTIO_INPUT n                    # VirtIO input devices
   annotation_set      CONFIG_HW_RANDOM_VIRTIO n                # VirtIO RNG
