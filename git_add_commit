@@ -24,4 +24,19 @@ if ! git diff --cached --no-renames --quiet -- "${exclude[@]}"; then
 fi
 
 git --literal-pathspecs add -- "$@"
-git commit -v
+
+title=
+while IFS= read -r -d '' path; do
+  # Keep the subject on one line even when a filename contains a line break.
+  path=${path//\\/\\\\}
+  path=${path//$'\n'/\\n}
+  path=${path//$'\r'/\\r}
+  if [[ $path == *','* || $path == *'"'* || $path == '#'*
+    || $path == [[:space:]]* || $path == *[[:space:]] ]]; then
+    path=${path//\"/\"\"}
+    path="\"$path\""
+  fi
+  title+=${title:+,}$path
+done < <(git diff --cached --no-relative --name-only -z)
+
+git commit -v -e -m "$title"
