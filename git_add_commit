@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+
+set -o pipefail
+set -o errexit
+set -o nounset
+set -o errtrace
+shopt -s inherit_errexit
+
+if [ "$#" -eq 0 ]; then
+  echo "Usage: git ac <path>..." >&2
+  exit 1
+fi
+
+cd "${GIT_PREFIX:-.}"
+
+exclude=()
+for path do
+  exclude+=(":(exclude,literal)$path")
+done
+
+if ! git diff --cached --no-renames --quiet -- "${exclude[@]}"; then
+  echo "Check the index for staged changes outside the requested paths." >&2
+  exit 1
+fi
+
+git --literal-pathspecs add -- "$@"
+git commit -v
