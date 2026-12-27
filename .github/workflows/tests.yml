@@ -19,31 +19,43 @@ jobs:
   minitest:
     name: kernel_version (minitest)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby: ['4.1', '4.0', '3.4', '3.3']
     steps:
       - uses: actions/checkout@v6
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: '4.0'
+          ruby-version: ${{ matrix.ruby }}
       - run: ruby kernel_packages_maintenance/kernel_version_test.rb
 
   set_song_bpms:
     name: set_song_bpms (minitest)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby: ['4.1', '4.0', '3.4', '3.3']
     steps:
       - uses: actions/checkout@v6
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: '4.0'
+          ruby-version: ${{ matrix.ruby }}
       - run: ruby set_song_bpms_test.rb
 
   asm_listing_pdf:
     name: asm_listing_pdf (minitest)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby: ['4.1', '4.0', '3.4', '3.3']
     steps:
       - uses: actions/checkout@v6
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: '4.0'
+          ruby-version: ${{ matrix.ruby }}
       - run: ruby asm_listing_pdf_test.rb
 
   create_jp2_pdf:
@@ -69,11 +81,15 @@ jobs:
   render_md_to_pdf:
     name: render_md_to_pdf (unittest)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby: ['4.1', '4.0', '3.4', '3.3']
     steps:
       - uses: actions/checkout@v6
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: '4.0'
+          ruby-version: ${{ matrix.ruby }}
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
