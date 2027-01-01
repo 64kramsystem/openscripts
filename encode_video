@@ -29,7 +29,7 @@ declare -A c_rotation_to_filter=(
   [cw]="transpose=clock"
   [ccw]="transpose=cclock"
 )
-c_help="Usage: $(basename "$0") [-h|--help] [--encoder h265|av1] [-b|--batch] [-c|--concat] [-d|--deinterlace] [-s|--square <dar_ratio>] [-r|--resize height_px] [-R|--rotate cw|ccw] [-p|--preset <preset>] [-K|--keyframe-secs <float>] [-e|--extension <ext>] [-o|--output-dir <path>] [-k|--keep-input-files] <input> {<input>, ...}
+c_help="Usage: $(basename "$0") [-h|--help] [--encoder h265|av1] [-b|--batch] [-d|--deinterlace] [-s|--square <dar_ratio>] [-r|--resize height_px] [-R|--rotate cw|ccw] [-p|--preset <preset>] [-K|--keyframe-secs <float>] [-e|--extension <ext>] [-o|--output-dir <path>] [-k|--keep-input-files] <input> {<input>, ...}
 
 Encodes video files to h265 or AV1 (default), in parallel; copies the audio. Multiple cut ranges re-encode audio to libfdk_aac VBR q5 mono. The number of parallel procs is based on an internal table.
 Encoder selection: --encoder av1 (default) uses libsvtav1; --encoder h265 uses libx265.
@@ -52,6 +52,8 @@ Video filters:
 - resize (new height in pixels)
 - rotate (90° CW) (WATCH OUT! Applied after resizing)
 
+Join inputs with '+' (e.g. 'a.mp4=10-+b.mp4+c.mp4=-20') to produce one output named after the first input. Separate arguments produce separate outputs.
+Joined inputs must have audio. If all declare 30 fps via Android capture metadata, the output is normalized to 30 fps. Otherwise their detected frame rates must match.
 Cut ranges can be appended to an input filename as '<filename>=<start>-<end>,<start2>-<end2>'.
 The <start> and <end> values are timestamps in the '[[hh:]mm:]ss[.sss]' format. Ends can be omitted.
 
@@ -63,8 +65,11 @@ In batch mode, output files are not printed, and the alarm program is not invoke
 # For simplicity, temp input and output files are in the same order as the orig input files.
 v_orig_input_files=()
 v_temp_input_files=()
-v_output_files=()
 v_file_segments=()
+# Index each output and group size by its first input, e.g. 0 and 2 for a+b c.
+v_output_files=()
+v_group_sizes=()
+v_normalize_30fps=()
 
 declare -A v_input_entries=()  # directory entry keys of the orig input files (see entry_key())
 declare -A v_dir_keys=()       # cache: directory path -> physical directory path
@@ -72,7 +77,6 @@ declare -A v_dir_keys=()       # cache: directory path -> physical directory pat
 v_parallel_procs=         # numeric
 v_video_codec=av1         # "h265" or "av1"
 v_batch_mode=             # boolean; false=blank, true=anything else
-v_concat=                 # boolean; false=blank, true=anything else
 v_deinterlace=            # boolean; false=blank, true=anything else
 v_dar_ratio=              # string
 v_resize=                 # numeric; vertical size
@@ -90,7 +94,7 @@ v_video_codec_options=
 
 function decode_cmdline_args {
   local params
-  if ! params=$(getopt --options hbcds:r:R:p:K:e:o:k --long help,encoder:,batch,concat,deinterlace,square:,resize:,rotate:,preset:,keyframe-secs:,extension:,output-dir:,keep-input-files --name "$(basename "$0")" -- "$@"); then
+  if ! params=$(getopt --options hbds:r:R:p:K:e:o:k --long help,encoder:,batch,deinterlace,square:,resize:,rotate:,preset:,keyframe-secs:,extension:,output-dir:,keep-input-files --name "$(basename "$0")" -- "$@"); then
     exit 1
   fi
 
@@ -110,9 +114,6 @@ function decode_cmdline_args {
         shift 2 ;;
       -b|--batch)
         v_batch_mode=1
-        shift ;;
-      -c|--concat)
-        v_concat=1
         shift ;;
       -d|--deinterlace)
         v_deinterlace=1
@@ -181,38 +182,32 @@ function decode_cmdline_args {
 
   v_output_dir=${v_output_dir%/}
 
-  local input_file segments maybe_segments
-  for input_file in "$@"; do
-    segments=
-    if [[ $input_file == *=* ]]; then
-      maybe_segments=${input_file##*=}
-      if segments_are_valid "$maybe_segments"; then
-        segments=$maybe_segments
-        input_file=${input_file%"=$segments"}
-      fi
+  local group files input_file segments file first
+  for group in "$@"; do
+    if [[ -z $group || $group == +* || $group == *+ || $group == *++* ]]; then
+      >&2 echo "Empty input in '$group'"
+      exit 1
     fi
 
-    v_orig_input_files+=("$input_file")
-    v_file_segments+=("$segments")
-  done
+    IFS=+ read -ra files <<< "$group"
+    first=${#v_orig_input_files[@]}
+    v_group_sizes[first]=${#files[@]}
+    for input_file in "${files[@]}"; do
+      segments=
+      if [[ $input_file == *=* ]] && segments_are_valid "${input_file##*=}"; then
+        segments=${input_file##*=}
+        input_file=${input_file%=*}
+      fi
 
-  if [[ -n $v_concat && ${#v_orig_input_files[@]} -eq 1 ]]; then
-    >&2 echo "Concat requires more than one input."
-    echo "$c_help"
-    exit 1
-  fi
+      v_orig_input_files+=("$input_file")
+      v_file_segments+=("$segments")
+      v_temp_input_files+=("${input_file%.*}.$c_tmp_infix.${input_file##*.}")
+    done
 
-  local file
-  for file in "${v_orig_input_files[@]}"; do
-    v_temp_input_files+=("${file%.*}.$c_tmp_infix.${file##*.}")
-
+    file=${v_orig_input_files[first]}
     [[ -n $v_output_dir ]] && file="$v_output_dir/$(basename "$file")"
-    v_output_files+=("${file%.*}.$v_extension")
+    v_output_files[first]="${file%.*}.$v_extension"
   done
-
-  if [[ -n $v_concat ]]; then
-    v_output_files=("${v_output_files[0]}")
-  fi
 
   local processors_count
   processors_count=$(nproc)
@@ -236,20 +231,39 @@ function segments_are_valid {
   return 0
 }
 
-function check_input_files {
-  for file in "${v_orig_input_files[@]}"; do
-    # The argument `-of csv=p=0` can return `video,`.
-    #
-    if [[ $(ffprobe -v error -select_streams v:0 -show_entries stream=codec_type -of default=noprint_wrappers=1:nokey=1 "$file") != "video" ]]; then
-      >&2 echo "The input '$file' is not/doesn't contain a video"
+function check_input_group {
+  local first=$1 size=${v_group_sizes[$1]} file fps first_fps= mismatch= all_30=1
+  local -a rates
+  for file in "${v_orig_input_files[@]:first:size}"; do
+    mapfile -t rates < <(ffprobe -v error -select_streams v:0 -of default=nw=1:nk=1 \
+      -show_entries stream=r_frame_rate:format_tags=com.android.capture.fps "$file")
+    fps=${rates[0]:-}
+    if [[ ! $fps =~ ^[0-9]+/[0-9]+$ ]]; then
+      >&2 echo "The input '$file' has no video stream"
       exit 1
     fi
 
-    if [[ -n $v_concat ]] && ! ffprobe -v error -select_streams a:0 -show_entries stream=codec_type -of default=noprint_wrappers=1:nokey=1 "$file" | grep -qx audio; then
+    if (( size == 1 )); then
+      return
+    fi
+    if [[ $(ffprobe -v error -select_streams a:0 -show_entries stream=codec_type -of default=nw=1:nk=1 "$file") != audio ]]; then
       >&2 echo "The input '$file' has no audio (required in concat mode)"
       exit 1
     fi
+
+    [[ ${rates[1]:-} =~ ^30([.]0+)?$ ]] || all_30=
+    first_fps=${first_fps:-$fps}
+    if [[ $fps != "$first_fps" ]]; then
+      mismatch="Cannot join '${v_orig_input_files[first]}' ($first_fps fps) and '$file' ($fps fps): frame rates differ."
+    fi
   done
+
+  # Android recordings can have different inferred rates despite the same capture setting.
+  v_normalize_30fps[first]=$all_30
+  if [[ -z $all_30 && -n $mismatch ]]; then
+    >&2 echo "$mismatch"
+    exit 1
+  fi
 }
 
 function rename_input_files {
@@ -326,6 +340,10 @@ function compute_input_entries {
   local file key
   for file in "${v_orig_input_files[@]}"; do
     entry_key "$file" key
+    if [[ -v v_input_entries[$key] ]]; then
+      >&2 echo "Duplicate input '$file'"
+      exit 1
+    fi
     v_input_entries[$key]=1
   done
 }
@@ -366,15 +384,13 @@ function encode_files {
   v_hwaccel_options=$(hwaccel_options)
   v_video_codec_options=$(video_codec_options)
 
-  if [[ -n $v_concat ]]; then
-    build_concat_ffmpeg_command | parallel --max-procs 1 --line-buffer
-    return
-  fi
-
-  local commands=()
-
-  for (( i = 0; i < "${#v_temp_input_files[@]}"; i++ )); do
-    commands+=("$(build_ffmpeg_command "${v_temp_input_files[$i]}" "${v_file_segments[$i]}" "${v_output_files[$i]}")")
+  local commands=() first
+  for first in "${!v_output_files[@]}"; do
+    if (( v_group_sizes[first] > 1 )); then
+      commands+=("$(build_concat_ffmpeg_command "$first")")
+    else
+      commands+=("$(build_ffmpeg_command "${v_temp_input_files[first]}" "${v_file_segments[first]}" "${v_output_files[first]}")")
+    fi
   done
 
   printf '%s\n' "${commands[@]}" | parallel --max-procs "$v_parallel_procs" --line-buffer
@@ -540,8 +556,13 @@ function build_multi_segment_ffmpeg_command {
 }
 
 function build_concat_ffmpeg_command {
+  local first=$1 size=${v_group_sizes[$1]} output_file=${v_output_files[$1]}
   local global_options=() output_options=()
   local hwaccel_opts=() input_options=()
+
+  if [[ -n ${v_normalize_30fps[first]} ]]; then
+    output_options+=(-r:v 30 -fps_mode:v cfr)
+  fi
 
   if [[ -n $v_rotate ]]; then
     global_options+=("-noautorotate")
@@ -549,20 +570,20 @@ function build_concat_ffmpeg_command {
   fi
 
   read -ra hwaccel_opts <<< "$v_hwaccel_options"
-  for input_file in "${v_temp_input_files[@]}"; do
+  for input_file in "${v_temp_input_files[@]:first:size}"; do
     input_options+=("${hwaccel_opts[@]}" "-i" "$input_file")
   done
 
   printf 'ffmpeg %s %s -filter_complex %s -map %s -map %s %s %s %s %s' \
     "${global_options[*]}" \
     "$(shell_quote_args "${input_options[@]}")" \
-    "$(shell_quote "$(build_concat_filter_complex)")" \
+    "$(shell_quote "$(build_concat_filter_complex "${v_file_segments[@]:first:size}")")" \
     "$(shell_quote '[vout]')" \
     "$(shell_quote '[aout]')" \
     "$(reencoded_audio_options)" \
     "$v_video_codec_options" \
     "${output_options[*]}" \
-    "$(shell_quote "${v_output_files[0]}")"
+    "$(shell_quote "$output_file")"
 }
 
 # Appends one fragment's video (and, when $include_audio, audio) filter parts and its concat input
@@ -618,8 +639,9 @@ function build_concat_filter_complex {
   # [N:a] pads, always maps [aout], and applies video filters after concat.
   local parts=() concat_inputs=() fragment_index=0 input_index segments split_segments segment
 
-  for (( input_index = 0; input_index < "${#v_file_segments[@]}"; input_index++ )); do
-    segments=${v_file_segments[$input_index]}
+  local cuts=("$@")
+  for input_index in "${!cuts[@]}"; do
+    segments=${cuts[input_index]}
     if [[ -z $segments ]]; then
       append_segment_fragment parts concat_inputs "$input_index" "" 1 "$fragment_index"
       ((++fragment_index))
@@ -672,24 +694,14 @@ function trash_original_files {
 function list_files {
   echo
 
-  if [[ -n $v_concat ]]; then
+  local first size
+  for first in "${!v_output_files[@]}"; do
+    size=${v_group_sizes[first]}
     # shellcheck disable=2012 # find has no advantage here
     # shellcheck disable=2016 # $ in the single quotes are not expressions
     (
-      ls -lh --sort=none "${v_temp_input_files[@]}"
-      ls -lh --sort=none "${v_output_files[@]}"
-    ) \
-    | ruby -ane 'puts "#{$F[4]}\t #{File.basename($F[8..].join(" "))}"'
-    echo
-    return
-  fi
-
-  for ((i = 0; i < "${#v_temp_input_files[@]}"; i++)); do
-    # shellcheck disable=2012 # find has no advantage here
-    # shellcheck disable=2016 # $ in the single quotes are not expressions
-    (
-      ls -lh --sort=none "${v_temp_input_files[$i]}"
-      ls -lh --sort=none "${v_output_files[$i]}"
+      ls -lh --sort=none "${v_temp_input_files[@]:first:size}"
+      ls -lh --sort=none "${v_output_files[first]}"
     ) \
     | ruby -ane 'puts "#{$F[4]}\t #{File.basename($F[8..].join(" "))}"'
   done
@@ -701,7 +713,10 @@ function main {
   # Since all files are moved, if one accidentally selects other many/large files and interrupts, they
   # may leave the files half moved.
   # In order to avoid this, we check the files first.
-  check_input_files
+  local first
+  for first in "${!v_output_files[@]}"; do
+    check_input_group "$first"
+  done
   # Runs after the input files have been verified to exist, since it resolves their directories.
   compute_input_entries
   perform_checks
